@@ -1,0 +1,89 @@
+name: iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install project dependencies and build extensions
+        run: make install-and-build
+
+      - name: Install iOS Rust targets
+        run: make install-ios-rust-targets
+
+      - name: Prepare iOS assets and web frontend
+        run: |
+          yarn build:icon
+          yarn copy:assets:mobile
+          IS_IOS=true yarn build:web
+
+      - name: Initialize Tauri iOS project
+        run: yarn tauri ios init --ci
+
+      - name: Create unsigned Xcode archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$(find src-tauri/gen -maxdepth 4 -name '*.xcodeproj' -print -quit)"
+          if [[ -z "$PROJECT" ]]; then
+            echo "Tauri did not generate an Xcode project under src-tauri/gen"
+            find src-tauri/gen -maxdepth 4 -print || true
+            exit 1
+          fi
+          echo "Using project: $PROJECT"
+          xcodebuild -list -project "$PROJECT"
+          SCHEME="$(xcodebuild -list -json -project "$PROJECT" | python3 -c 'import json,sys; d=json.load(sys.stdin); p=next(iter(d["project"].values())) if False else d["project"]; ss=p.get("schemes",[]); print(next((s for s in ss if "ios" in s.lower()), ss[0] if ss else ""))')"
+          if [[ -z "$SCHEME" ]]; then
+            echo "Could not determine an Xcode scheme"
+            exit 1
+          fi
+          echo "Using scheme: $SCHEME"
+          xcodebuild archive \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/AtomicChat.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/AtomicChat.xcarchive/Products/Applications"
+          APP_PATH="$(find "$APP" -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Atomic-Chat-unsigned.ipa" Payload)
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Atomic-Chat-unsigned-IPA
+          path: Atomic-Chat-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
