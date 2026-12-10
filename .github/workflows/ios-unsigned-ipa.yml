@@ -27,8 +27,23 @@ jobs:
       - name: Enable Corepack
         run: corepack enable
 
-      - name: Install project dependencies and build extensions
-        run: make install-and-build
+      - name: Install root dependencies
+        run: yarn install --immutable
+
+      - name: Build Tauri plugin API
+        run: yarn build:tauri:plugin:api
+
+      - name: Build core package
+        run: yarn build:core
+
+      # build:extensions regenerates core/package.tgz before installing the
+      # extension workspaces. That changes the local tarball hash recorded in
+      # extensions/yarn.lock, so immutable installs must be disabled for this
+      # one step only. The generated lockfile is used for this CI build.
+      - name: Build extensions
+        env:
+          YARN_ENABLE_IMMUTABLE_INSTALLS: "false"
+        run: yarn build:extensions
 
       - name: Install iOS Rust targets
         run: make install-ios-rust-targets
@@ -54,7 +69,7 @@ jobs:
           fi
           echo "Using project: $PROJECT"
           xcodebuild -list -project "$PROJECT"
-          SCHEME="$(xcodebuild -list -json -project "$PROJECT" | python3 -c 'import json,sys; d=json.load(sys.stdin); p=next(iter(d["project"].values())) if False else d["project"]; ss=p.get("schemes",[]); print(next((s for s in ss if "ios" in s.lower()), ss[0] if ss else ""))')"
+          SCHEME="$(xcodebuild -list -json -project "$PROJECT" | python3 -c 'import json,sys; d=json.load(sys.stdin); p=d["project"]; ss=p.get("schemes",[]); print(next((s for s in ss if "ios" in s.lower()), ss[0] if ss else ""))')"
           if [[ -z "$SCHEME" ]]; then
             echo "Could not determine an Xcode scheme"
             exit 1
