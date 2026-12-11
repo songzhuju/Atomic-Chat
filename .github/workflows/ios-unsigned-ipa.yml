@@ -57,6 +57,8 @@ jobs:
         run: make install-ios-rust-targets
 
       - name: Prepare iOS assets and web frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: |
           yarn build:icon
           yarn copy:assets:mobile
